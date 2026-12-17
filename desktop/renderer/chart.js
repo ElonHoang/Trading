@@ -1,35 +1,42 @@
 // Biểu đồ nến realtime vẽ bằng canvas, dữ liệu lấy thẳng từ API công khai của
-// Binance. Chỉ để XEM: điểm và tín hiệu vẫn tính trên nến đã đóng ở lõi.
+// Hyperliquid. Chỉ để XEM: điểm và tín hiệu vẫn tính trên nến đã đóng ở lõi.
 //
 // Kéo để xem quá khứ, lăn chuột để phóng to, nháy đúp để về nến mới nhất.
 
 (() => {
-  const REST = {
-    spot: ['https://data-api.binance.vision/api/v3/klines', 'https://api.binance.com/api/v3/klines'],
-    futures: ['https://fapi.binance.com/fapi/v1/klines'],
-  };
-  const WS = ['wss://stream.binance.com:9443/ws', 'wss://data-stream.binance.vision/ws'];
+  const { INFO_URL, WS_URL, STEP, coinOf } = window.Yii;
   const COLOR = {
     up: '#16a679', down: '#e5484d', grid: '#e8e8e3', text: '#4b5563', price: '#2563eb', fg: '#ffffff',
   };
   const PAD_RIGHT = 74;
+  const BARS = 60;      // số nến nhìn thấy mặc định
+  const MARGIN = 6;     // ô trống bên phải nến cuối
+
+  /** Bước giá tròn (1, 2, 2,5, 5 × 10ⁿ) cho khoảng 5 vạch lưới. */
+  const niceStep = (range) => {
+    const unit = 10 ** Math.floor(Math.log10(range / 5));
+    return unit * [1, 2, 2.5, 5, 10].find((m) => m * unit >= range / 5);
+  };
   const PAD_BOTTOM = 18;
 
   const price = (v) => Number(v).toLocaleString('vi-VN', { maximumSignificantDigits: 6 });
-  const toCandle = (r) => ({ time: r[0], open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[5] });
+  const toCandle = (k) => ({ time: k.t, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v });
 
-  window.createChart = (canvas, info, onPick) => {
+  window.createChart = (canvas, info, onPick, onDrag) => {
     const ctx = canvas.getContext('2d');
     let candles = [];
     let levels = [];
-    let zone = null;      // vùng vào lệnh { low, high, label }
-    let toPrice = null;   // đổi toạ độ y của lần vẽ gần nhất ra giá
+    // Ô vị thế kiểu TradingView: { side, entry, stop, targets[], from, title }
+    let box = null;
+    const FUTURE = 30;    // số ô nến trống bên phải dành cho ô vị thế
+    let toPrice = null;
+    let handleAt = null;  // toạ độ y -> tên đường đang nằm dưới chuột
+    let grab = null;      // đang kéo: { kind, value, scale }   // đổi toạ độ y của lần vẽ gần nhất ra giá
     let key = '';
     let version = 0;      // tăng mỗi lần đổi mã/khung để bỏ kết quả của lần cũ
     let ws = null;
     let timer = null;
-    let wsHost = 0;
-    let visible = 90;
+    let visible = BARS;
     let offset = 0;       // số nến lùi về quá khứ
     let mouse = null;
     let drag = null;
@@ -47,15 +54,18 @@
       redraw();
     }
 
-    async function klines(market, symbol, interval, limit) {
-      for (const url of REST[market]) {
-        try {
-          const res = await fetch(`${url}?symbol=${symbol}&interval=${interval}&limit=${limit}`,
-            { signal: AbortSignal.timeout(8000) });
-          if (res.ok) return (await res.json()).map(toCandle);
-        } catch { /* thử máy chủ kế tiếp */ }
-      }
-      throw new Error('Không tải được nến từ Binance');
+    async function klines(coin, interval, limit) {
+      const res = await fetch(INFO_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'candleSnapshot',
+          req: { coin, interval, startTime: Date.now() - limit * STEP[interval], endTime: Date.now() },
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) throw new Error('Không tải được nến từ Hyperliquid');
+      return (await res.json()).map(toCandle);
     }
 
     function close() {
@@ -65,12 +75,13 @@
       old?.close();
     }
 
-    async function load(symbol, market, interval) {
+    async function load(symbol, interval) {
       close();
       const mine = ++version;
-      const retry = (ms) => { timer = setTimeout(() => load(symbol, market, interval), ms); };
+      const coin = coinOf(symbol);
+      const retry = (ms) => { timer = setTimeout(() => load(symbol, interval), ms); };
       try {
-        const history = await klines(market, symbol, interval, 600);
+        const history = await klines(coin, interval, 600);
         if (mine !== version) return;
         candles = history;
         redraw();
@@ -80,37 +91,26 @@
         retry(5000);
         return;
       }
-      if (market === 'futures') {
-        // Mã chỉ có futures: hỏi REST mỗi 2 giây.
-        const poll = async () => {
-          try {
-            const rows = await klines(market, symbol, interval, 2);
-            if (mine !== version) return;
-            rows.forEach(merge);
-          } catch { /* lượt sau hỏi lại */ }
-          if (mine === version) timer = setTimeout(poll, 2000);
-        };
-        timer = setTimeout(poll, 2000);
-        return;
-      }
-      const socket = new WebSocket(`${WS[wsHost]}/${symbol.toLowerCase()}@kline_${interval}`);
+      const socket = new WebSocket(WS_URL);
       ws = socket;
       let last = Date.now();
+      socket.addEventListener('open', () => socket.send(JSON.stringify({
+        method: 'subscribe', subscription: { type: 'candle', coin, interval },
+      })));
       socket.addEventListener('message', (event) => {
         if (mine !== version) return;
         last = Date.now();
-        const k = JSON.parse(event.data).k;
-        if (k) merge({ time: k.t, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v });
+        const { channel, data } = JSON.parse(event.data);
+        if (channel === 'candle') merge(toCandle(data));
       });
-      // Đứt hoặc im lặng quá lâu thì tải lại cả lịch sử để không hổng nến.
+      // Giữ kết nối; đứt hoặc im lặng quá lâu thì tải lại cả lịch sử để không hổng nến.
       const watch = () => {
         if (mine !== version) return;
-        if (socket.readyState > WebSocket.OPEN || Date.now() - last > 30_000) {
-          wsHost = (wsHost + 1) % WS.length;
-          load(symbol, market, interval);
-        } else timer = setTimeout(watch, 5000);
+        if (socket.readyState > WebSocket.OPEN || Date.now() - last > 45_000) return load(symbol, interval);
+        if (socket.readyState === WebSocket.OPEN) socket.send('{"method":"ping"}');
+        timer = setTimeout(watch, 10_000);
       };
-      timer = setTimeout(watch, 5000);
+      timer = setTimeout(watch, 10_000);
     }
 
     function draw() {
@@ -144,6 +144,15 @@
       let max = Math.max(...shown.map((c) => c.high));
       // Mức Entry/SL/TP ở gần thì nới khung cho thấy, ở quá xa thì không ép nến bẹt.
       const range = max - min || max * 0.01;
+      // Ô vị thế phải thấy trọn, trừ khi quá xa làm nến bẹt (khung rất nhỏ).
+      if (box) {
+        for (const value of [box.entry, box.stop, box.targets[box.targets.length - 1]]) {
+          if (value > min - range * 3 && value < max + range * 3) {
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+          }
+        }
+      }
       for (const l of levels) {
         if (l.value > min - range && l.value < max + range) {
           min = Math.min(min, l.value);
@@ -153,24 +162,20 @@
       const pad = (max - min || range) * 0.06;
       min -= pad;
       max += pad;
-      const step = plotW / visible;
-      const x = (i) => plotW - (shown.length - i - 0.5) * step;
+      const future = Math.round(offset) ? 0 : box ? FUTURE : MARGIN;
+      const step = plotW / (visible + future);
+      const right = plotW - future * step;   // mép phải của nến cuối
+      const x = (i) => right - (shown.length - i - 0.5) * step;
+      // Đang kéo thì giữ nguyên thang giá, nếu không đường sẽ chạy trốn con trỏ.
+      if (grab) ({ min, max } = grab.scale);
       const y = (v) => ((max - v) / (max - min)) * priceH;
 
       toPrice = (py) => (py <= priceH ? max - (py / priceH) * (max - min) : null);
-      if (zone && zone.high > min && zone.low < max) {
-        const top = Math.max(0, y(zone.high));
-        ctx.fillStyle = 'rgba(37, 99, 235, 0.12)';
-        ctx.fillRect(0, top, plotW, Math.max(2, Math.min(priceH, y(zone.low)) - top));
-        ctx.fillStyle = COLOR.price;
-        ctx.fillText(zone.label, 4, Math.min(priceH - 8, y(zone.low) + 9));
-      }
-
       ctx.strokeStyle = COLOR.grid;
       ctx.fillStyle = COLOR.text;
       ctx.lineWidth = 1;
-      for (let i = 0; i <= 4; i++) {
-        const value = max - ((max - min) * i) / 4;
+      const tick = niceStep(max - min);
+      for (let value = Math.ceil(min / tick) * tick; value <= max; value += tick) {
         const yy = Math.round(y(value)) + 0.5;
         ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
         ctx.fillText(price(value), plotW + 6, Math.max(6, yy));
@@ -186,9 +191,19 @@
       for (let i = shown.length - 1; i >= 0; i -= every) {
         const date = new Date(shown[i].time);
         const text = date.toLocaleString('vi-VN', format);
-        if (x(i) > 40) ctx.fillText(text, x(i), height - 8);
+        if (x(i) <= 40) continue;
+        ctx.fillText(text, x(i), height - 8);
+        const xx = Math.round(x(i)) + 0.5;
+        ctx.beginPath(); ctx.moveTo(xx, 0); ctx.lineTo(xx, plotH); ctx.stroke();
       }
       ctx.textAlign = 'left';
+
+      for (const l of levels) {
+        ctx.globalAlpha = 0.1;
+        ctx.fillStyle = l.color;
+        ctx.fillRect(0, y(l.value) - 6, plotW, 12);
+        ctx.globalAlpha = 1;
+      }
 
       const maxVolume = Math.max(...shown.map((c) => c.volume)) || 1;
       const body = Math.max(1, step * 0.7);
@@ -205,6 +220,19 @@
         ctx.globalAlpha = 1;
       });
 
+      handleAt = null;
+      if (box) {
+        const b = dragged(box);
+        drawBox(b, { shown, x, y, step, plotW, priceH });
+        const values = { stop: b.stop, target: b.targets[b.targets.length - 1], entry: b.entry };
+        handleAt = (px, py) => {
+          const hit = (b.handles ?? []).find((kind) => Math.abs(y(values[kind]) - py) <= 7);
+          return hit && px < plotW ? { kind: hit, value: values[hit], scale: { min, max } } : null;
+        };
+      }
+
+      const last = candles[candles.length - 1];
+      const taken = [];   // vị trí các nhãn đã đặt, để không đè lên nhau
       const tag = (value, color, label) => {
         const yy = y(value);
         if (yy < 0 || yy > priceH) return;
@@ -212,22 +240,28 @@
         ctx.setLineDash([4, 4]);
         ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
         ctx.setLineDash([]);
+        const away = value >= last.close ? -1 : 1;   // mức cao đẩy lên, mức thấp đẩy xuống
+        let ty = yy;
+        while (taken.some((t) => Math.abs(t - ty) < 18)) ty += away;
+        taken.push(ty);
         ctx.fillStyle = color;
-        ctx.fillRect(plotW, yy - 8, PAD_RIGHT, 16);
+        ctx.fillRect(plotW, ty - 8, PAD_RIGHT, 16);
         ctx.fillStyle = '#fff';
-        ctx.fillText(price(value), plotW + 6, yy);
+        ctx.fillText(price(value), plotW + 6, ty);
         if (label) {
+          const text = `${label} ${price(value)}`;
           ctx.fillStyle = color;
-          ctx.fillText(label, 4, yy - 7);
+          ctx.fillRect(4, ty - 8, ctx.measureText(text).width + 10, 16);
+          ctx.fillStyle = '#fff';
+          ctx.fillText(text, 9, ty);
         }
       };
-      for (const l of levels) tag(l.value, l.color, l.label);
-      const last = candles[candles.length - 1];
       tag(last.close, last.close >= last.open ? COLOR.up : COLOR.down);
+      for (const l of levels) tag(l.value, l.color, l.label);
 
       let focus = last;
       if (mouse && mouse.x < plotW && mouse.y < plotH) {
-        const i = Math.floor((mouse.x - (plotW - shown.length * step)) / step);
+        const i = Math.floor((mouse.x - (right - shown.length * step)) / step);
         if (shown[i]) focus = shown[i];
         ctx.strokeStyle = COLOR.text;
         ctx.setLineDash([2, 3]);
@@ -250,17 +284,85 @@
       info.className = change >= 0 ? 'up' : 'down';
     }
 
+    /** Ô vị thế kèm giá trị đang kéo dở. */
+    function dragged(b) {
+      if (!grab) return b;
+      if (grab.kind === 'stop') return { ...b, stop: grab.value };
+      if (grab.kind === 'entry') return { ...b, entry: grab.value };
+      const scale = (grab.value - b.entry) / (b.targets[b.targets.length - 1] - b.entry);
+      return { ...b, targets: b.targets.map((t) => b.entry + (t - b.entry) * scale) };
+    }
+
+    /** Vùng xanh là phần lãi, vùng đỏ là phần lỗ; lệnh bán thì xanh nằm dưới. */
+    function drawBox(b, { shown, x, y, step, plotW, priceH }) {
+      // Bắt đầu từ nến mở lệnh; lệnh chưa mở thì từ nến hiện tại.
+      let start = shown.length - 1;
+      if (b.from) while (start > 0 && shown[start].time > b.from) start -= 1;
+      const left = Math.max(0, Math.min(x(start) - step / 2, plotW - 170));
+      const width = plotW - left;
+      const clamp = (v) => Math.max(0, Math.min(priceH, y(v)));
+      const area = (from, to, color) => {
+        ctx.fillStyle = color;
+        ctx.fillRect(left, Math.min(clamp(from), clamp(to)), width, Math.abs(clamp(from) - clamp(to)));
+      };
+      const rule = (value, color, dash = []) => {
+        ctx.strokeStyle = color;
+        ctx.setLineDash(dash);
+        ctx.beginPath(); ctx.moveTo(left, y(value)); ctx.lineTo(plotW, y(value)); ctx.stroke();
+        ctx.setLineDash([]);
+      };
+      const last = b.targets[b.targets.length - 1];
+      area(b.entry, last, 'rgba(22, 166, 121, 0.22)');
+      area(b.entry, b.stop, 'rgba(229, 72, 77, 0.22)');
+      b.targets.slice(0, -1).forEach((t) => rule(t, COLOR.up, [3, 3]));
+      rule(last, COLOR.up);
+      rule(b.stop, COLOR.down);
+      rule(b.entry, '#6b7280');
+
+      const percent = (v) => `${(Math.abs(v - b.entry) / b.entry * 100).toFixed(2)}%`;
+      const label = (text, value, color, below) => {
+        const w = ctx.measureText(text).width + 8;
+        const cx = Math.max(w / 2, Math.min(plotW - w / 2, left + width / 2));
+        const cy = Math.max(9, Math.min(priceH - 9, y(value) + (below ? 8 : -8)));
+        ctx.fillStyle = color;
+        ctx.fillRect(cx - w / 2, cy - 7, w, 14);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(text, cx - w / 2 + 4, cy);
+      };
+      // Chữ trên ô nhỏ hơn phần còn lại để không che nến.
+      ctx.font = '10.5px "Segoe UI", sans-serif';
+      const long = b.side === 'long';
+      const risk = Math.abs(b.entry - b.stop);
+      label(`TP ${price(last)} (+${percent(last)})`, last, COLOR.up, !long);
+      // SL đã dời về giá vào thì không còn vùng đỏ.
+      if (risk) label(`SL ${price(b.stop)} (−${percent(b.stop)})`, b.stop, COLOR.down, long);
+      // Nhãn vị thế nằm trong ô, chỗ chưa có nến nên không che biểu đồ.
+      label(`${b.title}${risk ? ` · R:R ${(Math.abs(last - b.entry) / risk).toFixed(2)}` : ''}`, b.entry, '#374151', long);
+      ctx.font = '12.5px "Segoe UI", sans-serif';
+    }
+
+    const zoom = (factor) => {
+      visible = Math.max(20, Math.min(400, Math.round(visible * factor)));
+      redraw();
+    };
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
-      visible = Math.max(20, Math.min(400, Math.round(visible * (event.deltaY > 0 ? 1.15 : 0.87))));
-      redraw();
+      zoom(event.deltaY > 0 ? 1.15 : 0.87);
     }, { passive: false });
     canvas.addEventListener('pointerdown', (event) => {
+      grab = handleAt?.(event.offsetX, event.offsetY) ?? null;
+      if (grab) return canvas.setPointerCapture(event.pointerId);
       drag = { x: event.offsetX, y: event.offsetY, offset };
       canvas.setPointerCapture(event.pointerId);
     });
     // Bấm (không kéo) vào biểu đồ = chọn giá để đặt lệnh giả lập.
     canvas.addEventListener('pointerup', (event) => {
+      if (grab) {
+        const { kind, value } = grab;
+        grab = null;
+        redraw();
+        return onDrag?.(kind, Number(value.toPrecision(6)));
+      }
       const clicked = drag && Math.hypot(event.offsetX - drag.x, event.offsetY - drag.y) < 4;
       drag = null;
       const value = clicked && toPrice ? toPrice(event.offsetY) : null;
@@ -268,14 +370,20 @@
     });
     canvas.addEventListener('pointermove', (event) => {
       mouse = { x: event.offsetX, y: event.offsetY };
+      if (grab) {
+        const value = toPrice?.(Math.max(0, event.offsetY));
+        if (value > 0) grab.value = value;
+      }
+      canvas.style.cursor = grab || handleAt?.(event.offsetX, event.offsetY) ? 'ns-resize' : '';
       if (drag) offset = drag.offset + (event.offsetX - drag.x) / ((canvas.clientWidth - PAD_RIGHT) / visible);
       redraw();
     });
     canvas.addEventListener('pointerleave', () => { mouse = null; redraw(); });
-    canvas.addEventListener('dblclick', () => { offset = 0; visible = 90; redraw(); });
+    canvas.addEventListener('dblclick', () => { offset = 0; visible = BARS; redraw(); });
     new ResizeObserver(redraw).observe(canvas);
 
     return {
+      zoom,
       show(symbol, market, interval) {
         const next = `${symbol}|${market}|${interval}`;
         if (next === key) return;
@@ -284,11 +392,13 @@
         offset = 0;
         info.textContent = '';
         redraw();
-        load(symbol, market, interval);
+        load(symbol, interval);
       },
-      setLevels(list, area = null) {
+      setLevels(list, position = null) {
         levels = list.filter((l) => Number.isFinite(l.value));
-        zone = area;
+        // Có ô vị thế thì phóng gần lại cho ô đủ to; chỉ đổi lúc ô hiện/mất để giữ mức zoom người dùng.
+        if (!box !== !position) visible = position ? 55 : BARS;
+        box = position;
         redraw();
       },
     };

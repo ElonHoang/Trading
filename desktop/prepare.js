@@ -12,3 +12,8 @@ await rm(core, { recursive: true, force: true });
 for (const dir of ['src', 'config', 'models']) {
   await cp(path.join(here, '..', dir), path.join(core, dir), { recursive: true });
 }
+// App desktop lấy dữ liệu từ Hyperliquid thay cho Binance (bot ở repo gốc giữ nguyên).
+// Bản gốc giữ lại dưới tên khác để lấy các chỉ báo Hyperliquid không có.
+await cp(path.join(core, 'src/data/binance.js'), path.join(core, 'src/data/binance-source.js'));
+await cp(path.join(here, 'hl-data.js'), path.join(core, 'src/data/binance.js'));
+await cp(path.join(here, 'hl-announcements.js'), path.join(core, 'src/data/announcements.js'));

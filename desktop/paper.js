@@ -28,8 +28,8 @@ export function returnPercent(position, exit, hitTps, { partialFraction = 0.5, f
  * Cùng quy ước với bản tổng hợp ngày: thắng = đã chạm TP1, thua = SL trước TP1.
  * Lệnh đóng tay trước TP1 thì xét theo lãi/lỗ, nếu không cắt lỗ non sẽ không bị tính là thua.
  */
-function winStats(closed) {
-  const early = (p) => !p.hitTps.length && p.result === 'manual';
+export function winStats(closed) {
+  const early = (p) => !p.hitTps.length && (p.result === 'manual' || p.result === 'trail');
   const wins = closed.filter((p) => p.hitTps.length || (early(p) && p.pnlUsd > 0)).length;
   const losses = closed.filter((p) => (!p.hitTps.length && p.result === 'stopped') || (early(p) && p.pnlUsd < 0)).length;
   return {
@@ -38,6 +38,21 @@ function winStats(closed) {
     winRate: wins + losses ? round((wins / (wins + losses)) * 100, 1) : null,
     pnlUsd: round(closed.reduce((s, p) => s + p.pnlUsd, 0)),
   };
+}
+
+/** Thống kê từng mã, mã nhiều lệnh xếp trước. */
+export function bySymbol(closed) {
+  const groups = new Map();
+  for (const p of closed) groups.set(p.symbol, [...(groups.get(p.symbol) ?? []), p]);
+  return [...groups].map(([symbol, list]) => ({ symbol, count: list.length, ...winStats(list) }))
+    .sort((a, b) => b.count - a.count || a.symbol.localeCompare(b.symbol));
+}
+
+/** Số dư sau mỗi lệnh đóng, theo thứ tự thời gian. */
+export function balanceCurve(startingBalance, closed) {
+  let balance = startingBalance;
+  const sorted = [...closed].sort((a, b) => String(a.closedAt).localeCompare(String(b.closedAt)));
+  return [balance, ...sorted.map((p) => (balance = round(balance + p.pnlUsd)))];
 }
 
 export function summary(account) {

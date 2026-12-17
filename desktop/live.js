@@ -1,15 +1,27 @@
-// Luồng giá trực tiếp. Spot đi qua WebSocket công khai của Binance; mã chỉ có
-// futures (HYPE) hỏi REST mỗi 5 giây. Chỉ đọc, không cần API key.
+// Luồng giá trực tiếp qua WebSocket công khai của Hyperliquid. Chỉ đọc.
 
-const WS_HOSTS = ['wss://stream.binance.com:9443', 'wss://data-stream.binance.vision'];
 const INTERVALS = ['1h', '4h'];
 const SILENCE_MS = 30_000;
 
+import './renderer/common.js';
+
+const { INFO_URL, WS_URL, coinOf } = globalThis.Yii;
+
+/** Đăng ký một mã sàn không có thì Hyperliquid ngắt CẢ kết nối, nên phải lọc trước. */
+let listed = null;
+async function listedCoins() {
+  listed ??= fetch(INFO_URL, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"type":"meta"}',
+    signal: AbortSignal.timeout(10_000),
+  }).then((res) => res.json()).then((meta) => new Set(meta.universe.filter((u) => !u.isDelisted).map((u) => u.name)))
+    .catch((error) => { listed = null; throw error; });
+  return listed;
+}
+
 export function createLiveFeed({ onPrice, onCandle }) {
-  const spot = new Set();
-  const futures = new Set();
+  const symbols = new Set();
+  const last = new Map();     // symbol|interval -> nến đang chạy
   let ws = null;
-  let host = 0;
   let lastMessageAt = 0;
   let restartTimer = null;
   let stopped = false;
@@ -19,90 +31,73 @@ export function createLiveFeed({ onPrice, onCandle }) {
     restartTimer = setTimeout(() => { restartTimer = null; connect(); }, delay);
   }
 
-  function connect() {
+  function subscribe(socket, symbol, coins) {
+    const coin = coinOf(symbol);
+    if (!coins.has(coin)) return;
+    const send = (subscription) => socket.send(JSON.stringify({ method: 'subscribe', subscription }));
+    send({ type: 'activeAssetCtx', coin });
+    for (const interval of INTERVALS) send({ type: 'candle', coin, interval });
+  }
+
+  async function connect() {
+    let coins;
+    try {
+      coins = await listedCoins();
+    } catch {
+      return restart(5000);
+    }
     const old = ws;
     ws = null;
     old?.close();
-    if (stopped || !spot.size) return;
-    const streams = [...spot].flatMap((symbol) => {
-      const s = symbol.toLowerCase();
-      return [`${s}@miniTicker`, ...INTERVALS.map((i) => `${s}@kline_${i}`)];
-    });
-    const socket = new WebSocket(`${WS_HOSTS[host]}/stream?streams=${streams.join('/')}`);
+    if (stopped || !symbols.size) return;
+    const socket = new WebSocket(WS_URL);
     ws = socket;
     lastMessageAt = Date.now();
+    socket.addEventListener('open', () => symbols.forEach((s) => subscribe(socket, s, coins)));
     socket.addEventListener('message', (event) => {
       if (ws !== socket) return;
       lastMessageAt = Date.now();
-      const { data } = JSON.parse(event.data);
-      if (data?.e === '24hrMiniTicker') {
-        const price = Number(data.c);
-        const open = Number(data.o);
-        onPrice(data.s, { price, change24h: open ? ((price - open) / open) * 100 : null });
-      } else if (data?.e === 'kline') {
-        const k = data.k;
-        onCandle(data.s, k.i, {
-          openTime: k.t, high: Number(k.h), low: Number(k.l), close: Number(k.c),
-        }, k.x);
+      const { channel, data } = JSON.parse(event.data);
+      if (channel === 'activeAssetCtx') {
+        const price = Number(data.ctx.midPx ?? data.ctx.markPx);
+        const open = Number(data.ctx.prevDayPx);
+        onPrice(`${data.coin}USDT`, { price, change24h: open ? ((price - open) / open) * 100 : null });
+      } else if (channel === 'candle') {
+        const symbol = `${data.s}USDT`;
+        const key = `${symbol}|${data.i}`;
+        const candle = { openTime: data.t, high: Number(data.h), low: Number(data.l), close: Number(data.c) };
+        const previous = last.get(key);
+        // Hyperliquid không gắn cờ "đã đóng": nến mới xuất hiện nghĩa là nến trước đã đóng.
+        if (previous && candle.openTime > previous.openTime) onCandle(symbol, data.i, previous, true);
+        last.set(key, candle);
+        onCandle(symbol, data.i, candle, false);
       }
     });
     socket.addEventListener('close', () => {
       if (ws !== socket) return;
       ws = null;
-      host = (host + 1) % WS_HOSTS.length;
       restart(5000);
     });
     socket.addEventListener('error', () => socket.close());
   }
 
-  const lastOpen = new Map();
-  async function pollFutures() {
-    for (const symbol of futures) {
-      for (const interval of INTERVALS) {
-        try {
-          const res = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=2`,
-            { signal: AbortSignal.timeout(4000) });
-          if (!res.ok) continue;
-          const rows = (await res.json()).map((r) => ({
-            openTime: r[0], high: Number(r[2]), low: Number(r[3]), close: Number(r[4]),
-          }));
-          const [previous, current] = rows;
-          if (!current) continue;
-          const key = `${symbol}|${interval}`;
-          if (lastOpen.has(key) && lastOpen.get(key) !== current.openTime) {
-            onCandle(symbol, interval, previous, true);
-          }
-          lastOpen.set(key, current.openTime);
-          onCandle(symbol, interval, current, false);
-          if (interval === '1h') onPrice(symbol, { price: current.close });
-        } catch {
-          // Mất mạng thì lượt sau hỏi lại; giá cũ tự bị đánh dấu là cũ.
-        }
-      }
-    }
-  }
-
-  let polling = false;
-  const pollTimer = setInterval(() => {
-    if (polling || !futures.size) return;
-    polling = true;
-    pollFutures().finally(() => { polling = false; });
-  }, 5000);
-  // Kết nối treo mà không đóng (đổi mạng, máy ngủ) thì tự nối lại.
+  // Máy chủ đóng kết nối im lặng quá 60 giây; kết nối treo thì tự nối lại.
   const watchdog = setInterval(() => {
-    if (ws && Date.now() - lastMessageAt > SILENCE_MS) connect();
+    if (!ws) return;
+    if (Date.now() - lastMessageAt > SILENCE_MS) connect();
+    else if (ws.readyState === WebSocket.OPEN) ws.send('{"method":"ping"}');
   }, 10_000);
 
   return {
-    watch(symbol, market) {
-      const set = market === 'futures' ? futures : spot;
-      if (set.has(symbol)) return;
-      set.add(symbol);
-      if (set === spot) restart();
+    watch(symbol) {
+      if (symbols.has(symbol)) return;
+      symbols.add(symbol);
+      const socket = ws;
+      if (socket?.readyState === WebSocket.OPEN) listedCoins().then((coins) => subscribe(socket, symbol, coins)).catch(() => {});
+      else restart();
     },
     stop() {
       stopped = true;
-      clearInterval(pollTimer);
       clearInterval(watchdog);
       clearTimeout(restartTimer);
       ws?.close();

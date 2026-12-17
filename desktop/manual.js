@@ -6,6 +6,12 @@ import { returnPercent } from './paper.js';
 const round = (v, d) => Number(Number(v).toFixed(d));
 export const roundPrice = (v) => Number(Number(v).toPrecision(6));
 
+/** TP xa nhất do người dùng kéo; các mốc trước giữ đúng tỉ lệ R. */
+function targetsFor(entry, takeProfit, multiples) {
+  const max = multiples[multiples.length - 1];
+  return multiples.map((r, i) => ({ label: `TP${i + 1}`, price: roundPrice(entry + ((takeProfit - entry) * r) / max) }));
+}
+
 /**
  * Dựng lệnh và tính khối lượng theo mức rủi ro: dính SL thì mất đúng
  * `riskPercent`% số dư (chưa kể phí), trừ khi vốn trống không đủ.
@@ -33,6 +39,11 @@ export function createOrder(input, { price, balance, free, takeProfitR = [0.75, 
   if (!(amount >= 1)) throw new Error('Không đủ vốn giả lập còn trống');
   const dir = long ? 1 : -1;
   const risk = Math.abs(entry - stopLoss);
+  const takeProfit = input.takeProfit == null
+    ? entry + dir * takeProfitR[takeProfitR.length - 1] * risk : Number(input.takeProfit);
+  if (!(takeProfit > 0) || (long ? takeProfit <= entry : takeProfit >= entry)) {
+    throw new Error(long ? 'Chốt lời của lệnh Mua phải cao hơn giá vào' : 'Chốt lời của lệnh Bán phải thấp hơn giá vào');
+  }
 
   return {
     id: `manual|${now}`,
@@ -44,7 +55,7 @@ export function createOrder(input, { price, balance, free, takeProfitR = [0.75, 
     type,
     entry: roundPrice(entry),
     stopLoss: roundPrice(stopLoss),
-    targets: takeProfitR.map((r, i) => ({ label: `TP${i + 1}`, price: roundPrice(entry + dir * r * risk) })),
+    targets: targetsFor(entry, takeProfit, takeProfitR),
     amount,
     quantity: round(amount / entry, 6),
     riskUsd: round(amount * distance, 2),
@@ -77,7 +88,13 @@ function finish(position, exit, result, fees, now) {
 export function stepOrder(position, { high, low }, fees, now = Date.now()) {
   const long = position.side === 'long';
   const tp1 = position.targets[0];
-  const stopOf = () => (position.hitTps.includes(tp1.label) ? position.entry : position.stopLoss);
+  // Đã chạm TP1 thì SL ít nhất ở giá vào; SL người dùng dời xa hơn về phía lãi vẫn giữ.
+  const stopOf = () => (position.hitTps.includes(tp1.label)
+    ? Math[long ? 'max' : 'min'](position.entry, position.stopLoss) : position.stopLoss);
+  const resultOf = (stop) => {
+    if (long ? stop > position.entry : stop < position.entry) return 'trail';
+    return position.hitTps.length ? 'breakeven' : 'stopped';
+  };
   const stopped = () => (long ? low <= stopOf() : high >= stopOf());
 
   if (position.status === 'pending') {
@@ -85,11 +102,11 @@ export function stepOrder(position, { high, low }, fees, now = Date.now()) {
     position.status = 'open';
     position.openedAt = new Date(now).toISOString();
     // Ngay trong khoảng khớp lệnh chỉ xét phía bất lợi, không ghi nhận TP.
-    return stopped() ? finish(position, position.stopLoss, 'stopped', fees, now) : 'filled';
+    return stopped() ? finish(position, stopOf(), resultOf(stopOf()), fees, now) : 'filled';
   }
   if (position.status !== 'open') return null;
   if (stopped()) {
-    return finish(position, stopOf(), position.hitTps.length ? 'breakeven' : 'stopped', fees, now);
+    return finish(position, stopOf(), resultOf(stopOf()), fees, now);
   }
   let progressed = false;
   for (const target of position.targets) {
@@ -101,6 +118,45 @@ export function stepOrder(position, { high, low }, fees, now = Date.now()) {
   const last = position.targets[position.targets.length - 1];
   if (position.hitTps.includes(last.label)) return finish(position, last.price, 'target', fees, now);
   return progressed ? 'progress' : null;
+}
+
+/**
+ * Sửa lệnh đang chờ hoặc đang mở. Lệnh đã khớp chỉ được SIẾT cắt lỗ, không nới,
+ * đúng kỷ luật của chiến lược.
+ */
+export function editOrder(position, changes, price, takeProfitR = [0.75, 1.5, 2.25]) {
+  if (position.status !== 'open' && position.status !== 'pending') throw new Error('Lệnh đã đóng');
+  if (!(price > 0)) throw new Error('Chưa có giá trực tiếp, thử lại sau vài giây');
+  const long = position.side === 'long';
+  const pending = position.status === 'pending';
+  const above = (a, b) => (long ? a > b : a < b);   // a nằm phía lãi so với b
+  const entry = pending && changes.entry != null ? roundPrice(changes.entry) : position.entry;
+  const stopLoss = changes.stop != null ? roundPrice(changes.stop) : position.stopLoss;
+  const last = position.targets[position.targets.length - 1].price;
+  const takeProfit = changes.target != null ? Number(changes.target) : entry + (last - position.entry);
+
+  if (pending) {
+    if (!above(price, entry)) throw new Error('Giá chờ phải nằm phía chưa khớp so với giá hiện tại');
+    if (!above(entry, stopLoss)) throw new Error('Cắt lỗ nằm sai phía so với giá vào');
+    if (!above(takeProfit, entry)) throw new Error('Chốt lời nằm sai phía so với giá vào');
+  } else {
+    if (changes.stop != null && !above(stopLoss, position.stopLoss)) {
+      throw new Error('Lệnh đã khớp không được nới cắt lỗ');
+    }
+    if (changes.stop != null && !above(price, stopLoss)) throw new Error('Cắt lỗ đã vượt giá hiện tại');
+    if (changes.target != null && !(above(takeProfit, price) && above(takeProfit, entry))) {
+      throw new Error('Chốt lời phải nằm phía trước giá hiện tại');
+    }
+  }
+
+  const targets = changes.target != null || entry !== position.entry
+    ? targetsFor(entry, takeProfit, takeProfitR) : position.targets;
+  // Mốc đã chạm thì giữ nguyên giá, vì phần đó đã chốt rồi.
+  position.targets = targets.map((t, i) => (position.hitTps.includes(t.label) ? position.targets[i] : t));
+  Object.assign(position, { entry, stopLoss });
+  position.quantity = round(position.amount / entry, 6);
+  position.riskUsd = round((position.amount * Math.abs(entry - stopLoss)) / entry, 2);
+  return position;
 }
 
 /** Đóng tay lệnh đang mở theo giá thị trường, hoặc huỷ lệnh chờ. */

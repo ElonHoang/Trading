@@ -18,11 +18,11 @@ function show() {
 const icon = () => nativeImage.createFromPath(path.join(here, 'icon.png'));
 
 /**
- * Tự mở cùng Windows. Chỉ áp dụng cho bản Yii.exe: bản portable giải nén ra thư
- * mục tạm nên phải đăng ký đường dẫn file gốc.
+ * Tự mở cùng Windows, cho bản đã đóng gói. Bản portable giải nén ra thư mục tạm
+ * nên phải đăng ký đường dẫn file gốc; bản cài đặt thì dùng chính exe đang chạy.
  */
 function applyAutoStart({ autoStart }) {
-  const exe = process.env.PORTABLE_EXECUTABLE_FILE;
+  const exe = process.env.PORTABLE_EXECUTABLE_FILE ?? (app.isPackaged ? process.execPath : null);
   if (exe) app.setLoginItemSettings({ openAtLogin: Boolean(autoStart), path: exe, args: ['--hidden'] });
 }
 
@@ -37,6 +37,8 @@ if (!app.requestSingleInstanceLock()) {
     process.env.TRADING_DATA_DIR = path.join(app.getPath('userData'), 'data');
     // Import sau khi đặt biến môi trường: lõi đọc nó ngay lúc nạp module.
     const { createScanner, readSettings } = await import('./scanner.js');
+    const { setupHyperliquid } = await import('./hl-ipc.js');
+    setupHyperliquid(() => win, readSettings);
 
     const scanner = createScanner({
       notify: async (title, body) => {
@@ -53,6 +55,7 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('preview', (_e, input) => scanner.previewOrder(input));
     ipcMain.handle('order', (_e, input) => scanner.placeOrder(input));
     ipcMain.handle('close', (_e, id) => scanner.closeOrder(id));
+    ipcMain.handle('edit', (_e, id, changes) => scanner.editOrder(id, changes));
     ipcMain.handle('scan', () => { scanner.scan(); });
     ipcMain.handle('pause', (_e, value) => scanner.setPaused(value));
     ipcMain.handle('save', async (_e, input) => {

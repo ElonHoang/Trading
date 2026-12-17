@@ -2,7 +2,7 @@
   "name": "trading-gia-lap",
   "productName": "Trading Gia Lap",
   "version": "0.1.0",
-  "description": "Tín hiệu và giao dịch giả lập trên máy tính (không đặt lệnh thật)",
+  "description": "Tín hiệu, giao dịch giả lập và sàn thử Hyperliquid trên máy tính (không dùng tiền thật)",
   "private": true,
   "type": "module",
   "main": "main.js",
@@ -10,18 +10,23 @@
     "prepare-core": "node prepare.js",
     "start": "node prepare.js && electron .",
     "test": "node prepare.js && node --test",
-    "dist": "node prepare.js && electron-builder --win portable"
+    "dist": "node prepare.js && electron-builder --win portable nsis"
   },
   "build": {
     "appId": "local.trading.gialap",
     "files": [
       "main.js",
+      "common.js",
       "preload.cjs",
       "scanner.js",
       "paper.js",
       "live.js",
       "manual.js",
       "intel.js",
+      "telegram.js",
+      "hyperliquid.js",
+      "hl-wallet.js",
+      "hl-ipc.js",
       "renderer/**",
       "core/**",
       "icon.png",
@@ -31,18 +36,40 @@
       "output": "dist"
     },
     "win": {
-      "target": "portable",
+      "target": [
+        "portable",
+        "nsis"
+      ],
       "signExecutable": false,
-      "icon": "icon.png",
-      "artifactName": "Yii.exe"
+      "icon": "icon.png"
     },
     "portable": {
       "artifactName": "Yii.exe"
     },
-    "productName": "Yii"
+    "productName": "Yii",
+    "nsis": {
+      "artifactName": "Yii-Setup.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Yii",
+      "runAfterFinish": true
+    },
+    "electronLanguages": [
+      "vi",
+      "en-US"
+    ],
+    "compression": "maximum",
+    "afterPack": "./after-pack.cjs"
   },
   "devDependencies": {
     "electron": "^45.8.0",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@nktkas/hyperliquid": "^0.33.3",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0"
   }
 }

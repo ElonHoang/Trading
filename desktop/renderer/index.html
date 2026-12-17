@@ -2,17 +2,30 @@
 <html lang="vi">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://data-api.binance.vision https://api.binance.com https://fapi.binance.com wss://stream.binance.com:9443 wss://data-stream.binance.vision">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.hyperliquid.xyz wss://api.hyperliquid.xyz">
   <title>Yii</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="welcome">
+    <div class="art"><img src="welcome.jpg" alt=""></div>
+    <div class="intro">
+      <p id="hello">Chào bạn,</p>
+      <div class="brand">Mình là Yii</div>
+      <p id="intro">Mình sẽ cùng bạn theo dõi thị trường, chỉ ra vùng mua bán và tập giao dịch bằng tiền ảo.</p>
+      <div id="welcomeStats"></div>
+      <p id="tip"></p>
+      <div class="load"><i></i></div>
+      <button type="button" id="enter">Vào app →</button>
+    </div>
+  </div>
   <header>
     <h1><img src="../icon.png" alt=""> Yii <span>// giả lập</span></h1>
     <nav>
       <button data-tab="market" class="active">Biểu đồ</button>
       <button data-tab="open">Lệnh mở</button>
-      <button data-tab="closed">Lịch sử</button>
+      <button data-tab="testnet">Testnet</button>
+      <button data-tab="history">Lịch sử</button>
       <button data-tab="settings">Cài đặt</button>
       <button data-tab="logs">Nhật ký</button>
     </nav>
@@ -25,7 +38,6 @@
     <div id="market" class="tab active">
       <div id="watch"></div>
       <div id="ticker">
-        <span id="quote"></span>
         <span id="intervals"></span>
         <label class="switch"><input id="overlay" type="checkbox" checked> Mức phân tích</label>
       </div>
@@ -33,11 +45,16 @@
         <section id="left">
           <div class="card" id="chartCard">
             <div class="cardhead">
-              <b id="chartTitle">Biểu đồ</b>
-              <span id="ohlc" class="muted"></span>
-              <button id="openOrder" class="primary">⚡ Đặt lệnh giả lập</button>
+              <span id="quote"></span>
+              <span id="zoom">
+                <button type="button" id="zoomOut" title="Thu nhỏ (xem nhiều nến hơn)">−</button>
+                <button type="button" id="zoomIn" title="Phóng to">+</button>
+                <button type="button" id="fullChart" title="Xem toàn khung (Esc để thoát)">⛶</button>
+              </span>
+              <button id="openOrder" class="primary">⚡ Đặt lệnh</button>
             </div>
-            <canvas id="chart"></canvas>
+            <div id="plot"><span id="ohlc" class="muted"></span><canvas id="chart"></canvas></div>
+            <div id="toast" hidden></div>
             <form id="order" hidden>
               <div class="cardhead"><b id="orderTitle">Đặt lệnh giả lập</b><button type="button" id="closeForm" class="plain">✕</button></div>
               <div class="seg" id="side">
@@ -57,12 +74,14 @@
                 <button type="button" data-v="1.5">1,5%</button>
                 <button type="button" data-v="2">2%</button>
                 <button type="button" data-v="5">5%</button>
+                <input name="riskCustom" type="number" step="any" min="0.1" max="10" placeholder="khác %">
               </div>
               <div id="size"></div>
               <button type="submit" id="submit">Đặt lệnh</button>
               <span class="muted">Tiền ảo, không gửi lệnh lên sàn.</span>
             </form>
           </div>
+          <button type="button" id="noteToggle"></button>
           <div id="rationale"></div>
         </section>
         <aside id="intel">
@@ -75,24 +94,77 @@
         </aside>
       </div>
     </div>
-    <div id="open" class="tab card scroll"></div>
-    <div id="closed" class="tab card scroll"></div>
+    <div id="open" class="tab card scroll">
+      <h3>LỆNH GIẢ LẬP TRONG APP <span class="muted">(bấm một dòng để xem trên biểu đồ)</span></h3>
+      <div id="openApp"></div>
+      <h3>KÈO ĐANG MỞ CỦA BOT TELEGRAM <span id="telegramNote" class="muted"></span></h3>
+      <div id="openTelegram"></div>
+    </div>
+    <div id="history" class="tab card scroll">
+      <h3>SỐ DƯ GIẢ LẬP</h3><div id="curve"></div>
+      <h3>THEO TỪNG MÃ</h3><div id="stats"></div>
+      <h3>LỆNH ĐÃ ĐÓNG TRONG APP</h3><div id="closed"></div>
+    </div>
+    <div id="testnet" class="tab card scroll">
+      <p><b>Hyperliquid TESTNET — tiền thử, không phải tiền thật.</b> Long và Short.</p>
+      <form id="tnConnect">
+        <p class="muted">Trên app.hyperliquid-testnet.xyz: kết nối ví → More → API → tạo API wallet và Authorize. Dán private key của <b>API wallet</b> đó vào đây. Không bao giờ dán key hay cụm từ khôi phục của ví chính.</p>
+        <label>Key API wallet <input name="privateKey" type="password" autocomplete="off"></label>
+        <button type="submit" class="primary">Kết nối ví</button>
+      </form>
+      <div id="tnTrade" hidden>
+        <p id="tnWallet"></p>
+        <p id="tnSummary" class="muted"></p>
+        <form id="tnOrder">
+          <label>Mã <select name="symbol"></select></label>
+          <label>Chiều <select name="side"><option value="long">▲ Long</option><option value="short">▼ Short</option></select></label>
+          <label>Vốn (USDC) <input name="usdt" type="number" step="any" value="20"></label>
+          <label>Cắt lỗ (%) <input name="stopPercent" type="number" step="any"></label>
+          <label>Chốt lời (%) <input name="takePercent" type="number" step="any"></label>
+          <button type="submit" class="primary">Vào lệnh</button>
+        </form>
+        <p class="muted">Giới hạn và đòn bẩy sửa trong tab Cài đặt. SL và TP được đặt ngay trên sàn, tắt app vẫn còn hiệu lực. Một mức chốt lời cho toàn bộ vị thế.</p>
+        <p><button type="button" id="tnCloseAll" class="danger">Đóng hết</button> <button type="button" id="tnDisconnect">Ngắt ví, xoá key</button></p>
+      </div>
+      <p id="tnMessage"></p>
+      <div id="tnPositions"></div>
+    </div>
     <form id="settings" class="tab card scroll">
       <label>Vốn ban đầu (USD) <input name="startingBalance" type="number" step="any"></label>
       <p class="muted">Vốn ban đầu chỉ áp dụng cho sổ mới (sau khi đặt lại).</p>
       <label>Vốn mỗi lệnh của bot (USD) <input name="amount" type="number" step="any"></label>
       <label>Điểm tối thiểu để bot vào lệnh <input name="minAbsScore" type="number" step="any"></label>
       <label>Chu kỳ quét (giây) <input name="pollSeconds" type="number"></label>
+      <label>Thư mục Trading-state (để trống là tắt) <input name="telegramDir" type="text" spellcheck="false"></label>
       <label class="check"><input name="only4h" type="checkbox"> Bot chỉ vào lệnh theo khung 4h (khung 1h kiểm thử cho kết quả âm)</label>
       <label class="check"><input name="autoStart" type="checkbox"> Tự mở cùng Windows, nằm ở khay hệ thống</label>
       <label class="check"><input name="notifications" type="checkbox"> Thông báo Windows</label>
-      <fieldset><legend>Mã được theo dõi</legend><div id="symbols"></div></fieldset>
+      <fieldset><legend>Mã được theo dõi</legend><div id="symbols"></div>
+        <label>Thêm mã (cách nhau dấu phẩy) <input name="extraCoins" type="text" spellcheck="false" placeholder="ví dụ: AVAX, NEAR"></label>
+      </fieldset>
+      <fieldset><legend>Sàn thử Hyperliquid</legend>
+        <label>Vốn điền sẵn (USDC) <input name="tn_defaultUsdt" type="number" step="any"></label>
+        <label>Vốn tối đa mỗi lệnh (USDC) <input name="tn_maxUsdt" type="number" step="any"></label>
+        <label>Số lệnh tối đa mỗi ngày <input name="tn_maxPerDay" type="number"></label>
+        <label>Lỗ quá mức này thì dừng (USDC) <input name="tn_maxDailyLoss" type="number" step="any"></label>
+        <label>Trượt giá cho phép (%) <input name="tn_slippagePercent" type="number" step="any"></label>
+        <label>Đòn bẩy (1–5; càng cao càng dễ bị thanh lý) <input name="tn_leverage" type="number" min="1" max="5"></label>
+      </fieldset>
+      <fieldset><legend>Màn chào</legend>
+        <label>Lời chào <input name="wc_greeting" type="text"></label>
+        <label>Tên <input name="wc_title" type="text"></label>
+        <label>Giới thiệu <input name="wc_intro" type="text"></label>
+        <label>Câu nhắc (mỗi dòng một câu) <textarea name="wc_tips" rows="4"></textarea></label>
+        <label>Tự đóng sau (giây, 0 = tắt màn chào) <input name="wc_seconds" type="number"></label>
+      </fieldset>
       <div><button type="submit" class="primary">Lưu</button> <button type="button" id="reset" class="danger">Đặt lại sổ giả lập</button></div>
       <p id="message"></p>
     </form>
     <pre id="logs" class="tab card scroll"></pre>
   </main>
+  <script src="common.js"></script>
   <script src="chart.js"></script>
   <script src="renderer.js"></script>
+  <script src="testnet.js"></script>
 </body>
 </html>

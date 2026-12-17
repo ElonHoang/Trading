@@ -41,8 +41,14 @@ Cần Node ≥ 20. Các script dùng `--env-file-if-exists=.env`, nên không c�
 cd desktop && npm install
 npm start          # chạy app
 npm test           # test sổ giả lập
-npm run dist       # ra desktop/dist/Yii.exe
+npm run dist       # ra desktop/dist/Yii.exe (chạy ngay) và Yii-Setup.exe (bộ cài cho máy khác)
 ```
+
+`desktop/hyperliquid.js` đặt lệnh trên Hyperliquid **testnet** (ghi cứng `isTestnet: true`, chỉ nhận key API wallet, đòn bẩy 1x isolated, người dùng xác nhận từng lệnh, SL/TP nằm trên sàn). Bất biến: không để vị thế nào tồn tại mà thiếu SL — đặt không được thì đóng ngay. Nối sàn thật là quyết định riêng, đừng đổi cờ để "thử".
+
+App desktop lấy **toàn bộ dữ liệu từ Hyperliquid** (mainnet, chỉ đọc): Phần dùng chung của app: `desktop/renderer/common.js` (địa chỉ, khung giờ, tên coin, giá trị mặc định; trang và Node cùng nạp) và `desktop/common.js` (đọc/ghi JSON, hàng đợi). Giá trị người dùng hay đổi để trong Cài đặt, đừng ghi cứng.
+
+`prepare.js` chép `desktop/hl-data.js` đè lên `core/src/data/binance.js` và `hl-announcements.js` đè lên `announcements.js`. Bot Telegram và `src/` vẫn dùng Binance. Riêng CVD (tỉ lệ taker), định vị đám đông và % thay đổi OI lấy từ Binance Futures vì Hyperliquid không có. Điểm số app vẫn **khác** bot (giá, khối lượng, sổ lệnh khác sàn) và chưa được backtest.
 
 `prepare.js` chép `src/ config/ models/` vào `desktop/core/` (sinh tự động, đừng sửa). App dùng lại `createMonitor` và engine, ghi trạng thái vào thư mục của Windows qua biến `TRADING_DATA_DIR`, không đặt lệnh thật và không gửi Telegram. `CALL_INTERVALS` vì vậy có thêm bản thứ ba ở `desktop/scanner.js`; app còn có cài đặt `only4h` (mặc định bật) để chỉ vào lệnh theo 4h.
 
