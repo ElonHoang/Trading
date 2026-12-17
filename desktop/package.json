@@ -1,0 +1,48 @@
+{
+  "name": "trading-gia-lap",
+  "productName": "Trading Gia Lap",
+  "version": "0.1.0",
+  "description": "Tín hiệu và giao dịch giả lập trên máy tính (không đặt lệnh thật)",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "prepare-core": "node prepare.js",
+    "start": "node prepare.js && electron .",
+    "test": "node prepare.js && node --test",
+    "dist": "node prepare.js && electron-builder --win portable"
+  },
+  "build": {
+    "appId": "local.trading.gialap",
+    "files": [
+      "main.js",
+      "preload.cjs",
+      "scanner.js",
+      "paper.js",
+      "live.js",
+      "manual.js",
+      "intel.js",
+      "renderer/**",
+      "core/**",
+      "icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "portable",
+      "signExecutable": false,
+      "icon": "icon.png",
+      "artifactName": "Yii.exe"
+    },
+    "portable": {
+      "artifactName": "Yii.exe"
+    },
+    "productName": "Yii"
+  },
+  "devDependencies": {
+    "electron": "^45.8.0",
+    "electron-builder": "^26.18.0"
+  }
+}

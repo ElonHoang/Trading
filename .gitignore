@@ -13,6 +13,10 @@ data/auto-retune.json
 data/strategy-backups/
 data/loss-learning/
 
+# App desktop: bản chép lõi và file exe sinh ra khi build
+desktop/core/
+desktop/dist/
+
 # Log & file tạm
 .tmp/
 *.log

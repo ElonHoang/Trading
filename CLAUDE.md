@@ -33,6 +33,19 @@ node bin/build-model-index.js && git diff --quiet -- models/index.json
 
 Cần Node ≥ 20. Các script dùng `--env-file-if-exists=.env`, nên không có `.env` vẫn chạy được (phần cần key sẽ tự bỏ qua).
 
+## App desktop (tín hiệu + giả lập)
+
+`desktop/` là app Electron có `package.json` **riêng**, để `npm ci` của runner không phải tải Electron. Đừng chuyển phụ thuộc của nó lên gốc repo.
+
+```bash
+cd desktop && npm install
+npm start          # chạy app
+npm test           # test sổ giả lập
+npm run dist       # ra desktop/dist/Yii.exe
+```
+
+`prepare.js` chép `src/ config/ models/` vào `desktop/core/` (sinh tự động, đừng sửa). App dùng lại `createMonitor` và engine, ghi trạng thái vào thư mục của Windows qua biến `TRADING_DATA_DIR`, không đặt lệnh thật và không gửi Telegram. `CALL_INTERVALS` vì vậy có thêm bản thứ ba ở `desktop/scanner.js`; app còn có cài đặt `only4h` (mặc định bật) để chỉ vào lệnh theo 4h.
+
 ## Bộ chỉ báo bị giới hạn cố ý
 
 Repo dùng 7 nhóm: CVD, volume, phái sinh (funding + OI), định vị đám đông, hỗ trợ/kháng cự, order book và mẫu hình lịch sử. Mẫu hình lịch sử quét các cửa sổ trong tối đa 6 tháng, so log OHLC tương đối bằng các cổng correlation, biên độ và sai số từng nến; chỉ được cộng điểm nếu diễn biến sau các mẫu cũ đủ đồng thuận. Chi tiết bản chất và cách diễn giải từng cái nằm ở [`.claude/skills/chi-bao/SKILL.md`](.claude/skills/chi-bao/SKILL.md) — đọc trước khi làm bất cứ gì liên quan phân tích.

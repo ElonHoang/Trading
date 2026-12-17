@@ -9,7 +9,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CONFIG_DIR = path.join(ROOT, 'config');
 export const STRATEGY_FILE = path.join(CONFIG_DIR, 'strategy.json');
 export const PROMPT_FILE = path.join(CONFIG_DIR, 'prompt.md');
-export const DATA_DIR = path.join(ROOT, 'data');
+// App desktop đóng gói thư mục code chỉ đọc nên chỉ định chỗ ghi qua biến này.
+export const DATA_DIR = process.env.TRADING_DATA_DIR || path.join(ROOT, 'data');
 
 let cache = null;
 let cacheMtime = 0;

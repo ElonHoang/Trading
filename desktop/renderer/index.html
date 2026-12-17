@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://data-api.binance.vision https://api.binance.com https://fapi.binance.com wss://stream.binance.com:9443 wss://data-stream.binance.vision">
+  <title>Yii</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1><img src="../icon.png" alt=""> Yii <span>// giả lập</span></h1>
+    <nav>
+      <button data-tab="market" class="active">Biểu đồ</button>
+      <button data-tab="open">Lệnh mở</button>
+      <button data-tab="closed">Lịch sử</button>
+      <button data-tab="settings">Cài đặt</button>
+      <button data-tab="logs">Nhật ký</button>
+    </nav>
+    <span id="feed" class="muted">○ Đang nối giá</span>
+    <button id="scan" class="primary">Quét ngay</button>
+    <button id="pause">Tạm dừng</button>
+  </header>
+  <div id="account"><span id="cards"></span><span id="status" class="muted">Đang khởi động…</span></div>
+  <main>
+    <div id="market" class="tab active">
+      <div id="watch"></div>
+      <div id="ticker">
+        <span id="quote"></span>
+        <span id="intervals"></span>
+        <label class="switch"><input id="overlay" type="checkbox" checked> Mức phân tích</label>
+      </div>
+      <div id="workspace">
+        <section id="left">
+          <div class="card" id="chartCard">
+            <div class="cardhead">
+              <b id="chartTitle">Biểu đồ</b>
+              <span id="ohlc" class="muted"></span>
+              <button id="openOrder" class="primary">⚡ Đặt lệnh giả lập</button>
+            </div>
+            <canvas id="chart"></canvas>
+            <form id="order" hidden>
+              <div class="cardhead"><b id="orderTitle">Đặt lệnh giả lập</b><button type="button" id="closeForm" class="plain">✕</button></div>
+              <div class="seg" id="side">
+                <button type="button" data-v="long">▲ MUA (Long)</button>
+                <button type="button" data-v="short">▼ BÁN (Short)</button>
+              </div>
+              <div class="tabs" id="type">
+                <button type="button" data-v="limit">Lệnh chờ</button>
+                <button type="button" data-v="market">Thị trường</button>
+              </div>
+              <label>Giá vào <input name="entry" type="number" step="any"></label>
+              <label>Cắt lỗ (SL) <input name="stopLoss" type="number" step="any"></label>
+              <div id="targets" class="muted"></div>
+              <div class="seg" id="risk">
+                <span class="muted">Rủi ro</span>
+                <button type="button" data-v="1">1%</button>
+                <button type="button" data-v="1.5">1,5%</button>
+                <button type="button" data-v="2">2%</button>
+                <button type="button" data-v="5">5%</button>
+              </div>
+              <div id="size"></div>
+              <button type="submit" id="submit">Đặt lệnh</button>
+              <span class="muted">Tiền ảo, không gửi lệnh lên sàn.</span>
+            </form>
+          </div>
+          <div id="rationale"></div>
+        </section>
+        <aside id="intel">
+          <div class="tabs" id="intelTabs">
+            <button type="button" data-panel="macro">Thị trường</button>
+            <button type="button" data-panel="flow" class="active">Dòng tiền</button>
+            <button type="button" data-panel="token">Token</button>
+          </div>
+          <div class="card"><div id="macro" hidden></div><div id="flow"></div><div id="token" hidden></div></div>
+        </aside>
+      </div>
+    </div>
+    <div id="open" class="tab card scroll"></div>
+    <div id="closed" class="tab card scroll"></div>
+    <form id="settings" class="tab card scroll">
+      <label>Vốn ban đầu (USD) <input name="startingBalance" type="number" step="any"></label>
+      <p class="muted">Vốn ban đầu chỉ áp dụng cho sổ mới (sau khi đặt lại).</p>
+      <label>Vốn mỗi lệnh của bot (USD) <input name="amount" type="number" step="any"></label>
+      <label>Điểm tối thiểu để bot vào lệnh <input name="minAbsScore" type="number" step="any"></label>
+      <label>Chu kỳ quét (giây) <input name="pollSeconds" type="number"></label>
+      <label class="check"><input name="only4h" type="checkbox"> Bot chỉ vào lệnh theo khung 4h (khung 1h kiểm thử cho kết quả âm)</label>
+      <label class="check"><input name="autoStart" type="checkbox"> Tự mở cùng Windows, nằm ở khay hệ thống</label>
+      <label class="check"><input name="notifications" type="checkbox"> Thông báo Windows</label>
+      <fieldset><legend>Mã được theo dõi</legend><div id="symbols"></div></fieldset>
+      <div><button type="submit" class="primary">Lưu</button> <button type="button" id="reset" class="danger">Đặt lại sổ giả lập</button></div>
+      <p id="message"></p>
+    </form>
+    <pre id="logs" class="tab card scroll"></pre>
+  </main>
+  <script src="chart.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -10,11 +10,10 @@
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR as DIR } from '../config.js';
 import { INTERVAL_MS } from './binance.js';
 import { assertAllowedTradeSymbol } from './trading-universe.js';
 
-const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data');
 const FILE = path.join(DIR, 'open-calls.json');
 
 /** Mỗi symbol chỉ có tối đa một kèo mở. */
